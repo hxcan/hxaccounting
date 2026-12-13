@@ -51,6 +51,15 @@ public interface CategoryDao {
     @Query("SELECT COUNT(*) FROM categories WHERE is_system = 1")
     int getSystemCategoriesSync();
 
+    /**
+     * 按父分类 + 分类名查找（同步）。
+     * 用于 #962080251762「补齐系统分类」：判断某个预置分类是否已存在，
+     * 已存在则复用（保留用户改名与改色），不存在才补插。
+     * 调用方必须在后台线程（Room 禁止主线程执行同步查询）。
+     */
+    @Query("SELECT * FROM categories WHERE name = :name AND parent_id = :parentId LIMIT 1")
+    Category getByNameAndParentSync(String name, long parentId);
+
     // --- 单个分类 ---
 
     @Query("SELECT * FROM categories WHERE id = :id LIMIT 1")

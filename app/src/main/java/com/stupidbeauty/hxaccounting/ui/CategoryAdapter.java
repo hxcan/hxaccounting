@@ -113,6 +113,7 @@ public class CategoryAdapter extends RecyclerView.Adapter<CategoryAdapter.ViewHo
             case "noodles": return "🍜";
             case "takeout": return "🥡";
             case "tea": return "🧋";
+            case "snack": return "🍪";
             case "car": return "🚗";
             case "bus": return "🚌";
             case "taxi": return "🚕";

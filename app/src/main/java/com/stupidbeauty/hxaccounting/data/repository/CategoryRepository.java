@@ -35,20 +35,13 @@ public class CategoryRepository {
 
     /**
      * 获取指定类型的分类。
-     * 修复 #859882136239 + #859893432227：返回结果前自动检查数据库是否为空，
-     * 如果为空则主动插入预置种子数据（与 TaijiDatabase.onCreate 一致），
-     * 这样无需卸载重装也能让分类显示出来。
+     * 修复 #859882136239 + #859893432227：返回结果前自动补齐缺失的系统预置分类，
+     * 这样无需卸载重装也能让新增分类显示出来（数据零丢失）。
      */
     public LiveData<List<Category>> getByType(String type) {
         LiveData<List<Category>> source = categoryDao.getByType(type);
-        // 在后台线程检查是否需要种子数据
-        ioExecutor.execute(() -> {
-            int count = categoryDao.getSystemCategoriesSync();
-            if (count == 0) {
-                // 数据库为空，插入种子数据
-                insertSeedCategories();
-            }
-        });
+        // 在后台线程补齐缺失的系统分类（#962080251762）
+        ioExecutor.execute(this::ensureSeedCategoriesComplete);
         return source;
     }
 
@@ -70,6 +63,93 @@ public class CategoryRepository {
 
     public void delete(Category category) {
         ioExecutor.execute(() -> categoryDao.delete(category));
+    }
+
+    /**
+     * 补齐缺失的系统预置分类。
+     *
+     * <p>背景 #962080251762：旧逻辑只在「数据库完全没有系统分类」时才插入种子数据，
+     * 导致老用户（库已存在）永远拿不到后续新增的预置分类（如「零食」）。
+     * 卸载重装会丢数据，不可接受 —— 太极记账的核心特性就是数据不丢失。
+     *
+     * <p>本方法的行为：
+     * <ul>
+     *   <li>逐个检查预置清单，<b>只补缺失的</b>，已存在的完全不动
+     *       （保留用户改过的名字、颜色、图标）</li>
+     *   <li>父分类已存在时复用其真实 id，不会重复创建父分类</li>
+     *   <li>只补「系统预置」那批固定分类，用户自建的分类不受影响</li>
+     * </ul>
+     *
+     * <p>副作用说明：用户手动删除过的系统预置分类会被加回来。
+     * 这是可接受的 —— 预置分类本就该齐全，且不影响任何已有流水数据。
+     */
+    private void ensureSeedCategoriesComplete() {
+        List<Category> existing = categoryDao.getAllCategoriesSync();
+        if (existing == null) {
+            return;
+        }
+        // 父分类按名字索引（父分类 parent_id 为 null）
+        java.util.Map<String, Category> parentByName = new java.util.HashMap<>();
+        for (Category c : existing) {
+            if (c.getParentId() == null && c.getName() != null) {
+                parentByName.put(c.getName(), c);
+            }
+        }
+
+        // 预置父分类清单：名称 / 图标 / 颜色 / 类型
+        String[][] parentDefs = {
+                {"餐饮", "restaurant", "#FF6B6B", "EXPENSE"},
+                {"交通", "car", "#4ECDC4", "EXPENSE"},
+                {"购物", "shopping", "#FFA07A", "EXPENSE"},
+                {"居家", "home", "#95E1D3", "EXPENSE"},
+                {"娱乐", "game", "#F38181", "EXPENSE"},
+                {"医疗", "medical", "#AA96DA", "EXPENSE"},
+                {"教育", "education", "#6C5CE7", "EXPENSE"},
+                {"育儿", "baby", "#FDA7DF", "EXPENSE"},
+                {"收入", "income", "#26DE81", "INCOME"},
+                {"其他", "other", "#778CA3", "ALL"},
+        };
+
+        // 1) 先保证父分类齐全
+        for (String[] def : parentDefs) {
+            String name = def[0];
+            if (parentByName.containsKey(name)) {
+                continue;   // 已存在，保持原样不动
+            }
+            Category parent = new Category(name, CategoryType.valueOf(def[3]));
+            parent.setIcon(def[1]);
+            parent.setColor(def[2]);
+            parent.setSystem(true);
+            long newId = categoryDao.insert(parent);
+            parent.setId(newId);
+            parentByName.put(name, parent);
+        }
+
+        // 2) 再补齐子分类：父分类名 -> 子分类名 + 图标
+        java.util.Map<String, String[][]> childDefs = new java.util.LinkedHashMap<>();
+        childDefs.put("餐饮", new String[][]{
+                {"早餐", "bread"}, {"午餐", "rice"}, {"晚餐", "noodles"},
+                {"外卖", "takeout"}, {"奶茶", "tea"}, {"零食", "snack"}});
+        childDefs.put("交通", new String[][]{
+                {"公交地铁", "bus"}, {"打车", "taxi"}, {"加油", "fuel"}});
+        childDefs.put("购物", new String[][]{
+                {"日用", "daily"}, {"服饰", "clothing"}});
+        childDefs.put("居家", new String[][]{
+                {"房租", "rent"}, {"水电煤", "utility"}});
+
+        for (java.util.Map.Entry<String, String[][]> entry : childDefs.entrySet()) {
+            Category parent = parentByName.get(entry.getKey());
+            if (parent == null) {
+                continue;
+            }
+            for (String[] cd : entry.getValue()) {
+                Category already = categoryDao.getByNameAndParentSync(cd[0], parent.getId());
+                if (already != null) {
+                    continue;   // 已存在，保持原样不动
+                }
+                categoryDao.insert(buildChild(cd[0], parent.getId(), cd[1]));
+            }
+        }
     }
 
     /**

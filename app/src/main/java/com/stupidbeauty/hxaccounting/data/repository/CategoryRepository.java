@@ -155,6 +155,7 @@ public class CategoryRepository {
         children.add(buildChild("晚餐", food.getId(), "noodles"));
         children.add(buildChild("外卖", food.getId(), "takeout"));
         children.add(buildChild("奶茶", food.getId(), "tea"));
+        children.add(buildChild("零食", food.getId(), "snack"));
 
         children.add(buildChild("公交地铁", transport.getId(), "bus"));
         children.add(buildChild("打车", transport.getId(), "taxi"));

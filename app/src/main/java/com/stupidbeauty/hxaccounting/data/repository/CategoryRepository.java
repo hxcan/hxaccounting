@@ -35,9 +35,8 @@ public class CategoryRepository {
 
     /**
      * 获取指定类型的分类。
-     * 修复 #859882136239 + #859893432227：返回结果前自动检查数据库是否为空，
-     * 如果为空则主动插入预置种子数据（与 TaijiDatabase.onCreate 一致），
-     * 这样无需卸载重装也能让分类显示出来。
+     * 修复 #859882136239 + #859893432227：返回结果前自动补齐缺失的系统预置分类，
+     * 这样无需卸载重装也能让新增分类显示出来（数据零丢失）。
      */
     public LiveData<List<Category>> getByType(String type) {
         LiveData<List<Category>> source = categoryDao.getByType(type);
@@ -66,12 +65,6 @@ public class CategoryRepository {
         ioExecutor.execute(() -> categoryDao.delete(category));
     }
 
-    /**
-     * 插入预置种子分类数据。
-     * 修复 #859893432227：
-     * 之前一次性 insertAll 父+子分类，导致子分类的 parentId=0L 触发外键约束崩溃。
-     * 现在分两步：先插父分类（Room 自动生成 id），再插子分类（parentId 用真实 id）。
-     */
     /**
      * 补齐缺失的系统预置分类。
      *
@@ -166,6 +159,10 @@ public class CategoryRepository {
      * 现在分两步：先插父分类（Room 自动生成 id），再插子分类（parentId 用真实 id）。
      */
     private void insertSeedCategories() {
+        // ========== 第一步：定义所有父分类 ==========
+        Category food = new Category("餐饮", CategoryType.EXPENSE);
+        food.setIcon("restaurant");
+        food.setColor("#FF6B6B");
         food.setSystem(true);
 
         Category transport = new Category("交通", CategoryType.EXPENSE);
